@@ -82,6 +82,10 @@ export interface ReviewOutcome {
 
 export interface WaitOptions {
   timeoutMs?: number;
+  /** Delay before polling again after the first pending response. Defaults to 5 seconds. */
+  initialPollIntervalMs?: number;
+  /** Limit on the delay between polls. Defaults to 60 seconds. */
+  maxPollIntervalMs?: number;
 }
 
 export class ProoflineClient extends Operations {
@@ -245,6 +249,18 @@ export class ProoflineClient extends Operations {
     const timeout = options.timeoutMs ?? 20 * 60_000;
     if (!Number.isFinite(timeout) || timeout < 0)
       throw new TypeError("timeoutMs must be finite and nonnegative");
+    const maxInterval = pollInterval(
+      options.maxPollIntervalMs ?? 60_000,
+      "maxPollIntervalMs",
+    );
+    let interval = pollInterval(
+      options.initialPollIntervalMs ?? Math.min(5_000, maxInterval),
+      "initialPollIntervalMs",
+    );
+    if (interval > maxInterval)
+      throw new TypeError(
+        "initialPollIntervalMs must not exceed maxPollIntervalMs",
+      );
     const deadline = performance.now() + timeout;
     const url = this.#transport.reviewUrl(orgId, reviewId);
     let review: Review | null = null;
@@ -259,7 +275,6 @@ export class ProoflineClient extends Operations {
         `The SDK stopped waiting at the ${timeout} ms timeout. ${observation}`,
       );
     };
-    let interval = 5_000;
     for (;;) {
       if (performance.now() >= deadline) return timedOut();
       try {
@@ -301,7 +316,7 @@ export class ProoflineClient extends Operations {
       await sleep(
         Math.min(interval, Math.max(0, deadline - performance.now())),
       );
-      interval = Math.min(interval * 2, 60_000);
+      interval = Math.min(interval * 2, maxInterval);
     }
   }
 }
@@ -320,6 +335,13 @@ function paginationLimit(detail: string): ProoflineError {
 function integerLimit(value: number, name: string): number {
   if (!Number.isSafeInteger(value) || value <= 0)
     throw new TypeError(`${name} must be a positive integer`);
+  return value;
+}
+
+function pollInterval(value: number, name: string): number {
+  // Node's timers treat larger delays as 1 ms instead of waiting.
+  if (!Number.isInteger(value) || value < 1 || value > 2_147_483_647)
+    throw new TypeError(`${name} must be an integer from 1 to 2147483647`);
   return value;
 }
 

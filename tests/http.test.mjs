@@ -2834,6 +2834,57 @@ test("shared review outcome contract", async (t) => {
   }
 });
 
+test("review polling doubles the configured delay up to the configured cap", async (t) => {
+  const waits = [];
+  const original = globalThis.setTimeout;
+  t.mock.method(globalThis, "setTimeout", (callback, delay, ...args) => {
+    if (![125, 250, 300].includes(delay))
+      return original(callback, delay, ...args);
+    waits.push(delay);
+    return original(callback, 0, ...args);
+  });
+
+  const { baseUrl, calls } = await server(t, (_, response, seen) => {
+    json(response, 200, seen.length < 5 ? review("RUNNING") : review());
+  });
+  const client = new ProoflineClient({ baseUrl, token });
+  const result = await client.waitForReview(orgId, reviewId, {
+    initialPollIntervalMs: 125,
+    maxPollIntervalMs: 300,
+  });
+
+  assert.equal(result.status, "COMPLETED");
+  assert.equal(calls.length, 5);
+  assert.deepEqual(waits, [125, 250, 300, 300]);
+});
+
+test("review polling rejects invalid intervals before fetching", async (t) => {
+  const { baseUrl, calls } = await server(t, (_, response) => {
+    json(response, 200, review());
+  });
+  const client = new ProoflineClient({ baseUrl, token });
+  for (const interval of [0, -1, 1.5, NaN, Infinity, 2_147_483_648]) {
+    await assert.rejects(
+      client.waitForReview(orgId, reviewId, {
+        initialPollIntervalMs: interval,
+      }),
+      /initialPollIntervalMs must be an integer/,
+    );
+    await assert.rejects(
+      client.waitForReview(orgId, reviewId, { maxPollIntervalMs: interval }),
+      /maxPollIntervalMs must be an integer/,
+    );
+  }
+  await assert.rejects(
+    client.waitForReview(orgId, reviewId, {
+      initialPollIntervalMs: 5_000,
+      maxPollIntervalMs: 2_000,
+    }),
+    /initialPollIntervalMs must not exceed maxPollIntervalMs/,
+  );
+  assert.equal(calls.length, 0);
+});
+
 test("MCP helpers isolate per-call organizations and preserve refusals", async (t) => {
   const first = orgId;
   const second = "00000000-0000-7000-8000-000000000006";
