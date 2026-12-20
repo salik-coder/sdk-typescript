@@ -36,6 +36,23 @@ const repository = await client.resolveSourceRepository({
 
 A provider object ID can replace `full_name` on the same host. For later requests, use the returned Proofline `repository_id`, which also resolves on its own within the organization.
 
+## Wait for a review
+
+The first status request runs immediately. Between pending responses, the
+delay starts at five seconds and doubles up to one minute. A batch worker can
+poll less often by setting its own delays:
+
+```typescript
+const result = await client.waitForReview(organizationId, reviewId, {
+  timeoutMs: 10 * 60_000,
+  initialPollIntervalMs: 15_000,
+  maxPollIntervalMs: 90_000,
+});
+```
+
+A maximum below five seconds also lowers the default initial delay. The total
+timeout still bounds both the status requests and the waits between them.
+
 ## Errors and refusals
 
 A refused request throws `ProoflineError` with the server problem's `status`, `type`, `title` and `detail`. When the repository's setup prevents a review from starting, the error also carries `refusal`, whose `reason` names the setting to change, such as `NO_LINKED_ENVIRONMENT` or `ENVIRONMENT_NOT_READY`, and `repositoryName`. A refusal that does not match the public contract keeps its status, `title` and `detail` with the type `urn:proofline:sdk:invalid-response` and no `refusal`.
